@@ -205,6 +205,21 @@ static FILE *OpenDiskFile(const char **opened_path) {
   return NULL;
 }
 
+/* One progress line for the long first-boot writes, redrawn in place every
+   half second. On a slow card a fixed 16MB step went minutes between lines
+   and read as a hang (issue #16); the rate is what a report needs. */
+static void WriteProgress(uint32_t done, uint32_t total, uint64_t start_us,
+                          uint64_t *last_us, uint64_t *present_tick) {
+  uint64_t now = plat_us();
+  if (done < total && now - *last_us < 500000) return;
+  *last_us = now;
+  uint64_t el = now - start_us;
+  unsigned long kbs = el ? (unsigned long)((uint64_t)done * 1000000u / 1024u / el) : 0;
+  term_printf("\r  %luMB / %luMB  %lu.%luMB/s\x1b[K", (unsigned long)(done >> 20),
+              (unsigned long)(total >> 20), kbs / 1024, (kbs % 1024) * 10 / 1024);
+  PresentTopScreen(present_tick);
+}
+
 /* The Image file may be a combined bundle produced by tools/mkimage.py:
    [kernel][gzipped rootfs][u32 gz_len][u32 raw_len]["3DSCLIRF"]. Detect
    the 16-byte trailer and return the kernel-only length (or the full file
@@ -263,12 +278,13 @@ static bool ExtractEmbeddedRootfs(FILE *f, long gz_off, uint32_t gz_len, uint32_
   /* FSA alignment */
   static uint8_t inbuf[64 * 1024]   __attribute__((aligned(64)));
   static uint8_t outbuf[256 * 1024] __attribute__((aligned(64)));
-  uint32_t in_left = gz_len, done = 0, last_mb = 0;
+  uint32_t in_left = gz_len, done = 0;
   bool ok = true;
   fseek(f, gz_off, SEEK_SET);
   term_printf("First boot: extracting rootfs (%luMB) to\n  %s...\n",
               (unsigned long)(raw_len >> 20), kRootfsPath);
   PresentTopScreen(present_tick);
+  uint64_t start_us = plat_us(), last_us = 0;
 
   int zret = Z_OK;
   while (zret != Z_STREAM_END) {
@@ -283,12 +299,9 @@ static bool ExtractEmbeddedRootfs(FILE *f, long gz_off, uint32_t gz_len, uint32_
     uint32_t produced = sizeof(outbuf) - zs.avail_out;
     if (produced && fwrite(outbuf, produced, 1, out) != 1) { ok = false; break; }
     done += produced;
-    if ((done >> 20) >= last_mb + 16) {
-      last_mb = done >> 20;
-      term_printf("  ... %luMB / %luMB\n", (unsigned long)last_mb, (unsigned long)(raw_len >> 20));
-      PresentTopScreen(present_tick);
-    }
+    WriteProgress(done, raw_len, start_us, &last_us, present_tick);
   }
+  term_printf("\n");
   inflateEnd(&zs);
   fclose(out);
   fseek(f, 0, SEEK_SET);
@@ -464,23 +477,21 @@ static FILE *CreateSwapFile(uint64_t *present_tick) {
   rewind(f);
   term_printf("Creating swap file (%luMB)...\n", (unsigned long)(SWAP_SIZE_BYTES >> 20));
   PresentTopScreen(present_tick);
-  uint32_t written = 0, last_mb = 0;
+  uint32_t written = 0;
+  uint64_t start_us = plat_us(), last_us = 0;
   while (written < SWAP_SIZE_BYTES) {
     uint32_t n = SWAP_SIZE_BYTES - written;
     if (n > sizeof(zeros)) n = sizeof(zeros);
     if (fwrite(zeros, n, 1, f) != 1) {
+      term_printf("\n");
       fclose(f);
       remove(SWAP_PATH);
       return NULL;
     }
     written += n;
-    if ((written >> 20) >= last_mb + 16) {
-      last_mb = written >> 20;
-      term_printf("  ... %luMB / %luMB\n", (unsigned long)last_mb,
-                  (unsigned long)(SWAP_SIZE_BYTES >> 20));
-      PresentTopScreen(present_tick);
-    }
+    WriteProgress(written, SWAP_SIZE_BYTES, start_us, &last_us, present_tick);
   }
+  term_printf("\n");
   fflush(f);
   rewind(f);
   return f;

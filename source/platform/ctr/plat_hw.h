@@ -173,7 +173,7 @@ static int hw_rd_slider_volume(char *b, int n) {
     LightLock_Unlock(&hw_ipc_lock);
     if (R_SUCCEEDED(r))
         return snprintf(b, n, "%u\n", vol);
-    if (hw.mcu && R_SUCCEEDED(MCUHWC_GetSoundSliderLevel(&vol)))
+    if (hw.mcu && R_SUCCEEDED(MCUHWC_GetVolumeSliderLevel(&vol)))
         return snprintf(b, n, "%u\n", vol);
     return snprintf(b, n, "unknown\n");
 }
@@ -264,14 +264,14 @@ static int hw_wr_leds(const char *buf, int len) {
         return R_SUCCEEDED(MCUHWC_SetWifiLedState(a != 0)) ? len : -1;
     }
     if (sscanf(cmd, "power %u", &a) == 1) {
-        return R_SUCCEEDED(MCUHWC_SetPowerLedState((powerLedState)a)) ? len : -1;
+        return R_SUCCEEDED(MCUHWC_SetPowerLedState((MCU_PowerLedState)a)) ? len : -1;
     }
     if (sscanf(cmd, "info %u %u %u", &a, &g, &b) == 3) {
         /* Solid colour = the same value in all 32 pattern slots, with
-           smoothing off so it doesn't fade between identical entries. */
-        InfoLedPattern p;
+           interpolation off so it doesn't fade between identical entries. */
+        MCU_InfoLedPattern p;
         memset(&p, 0, sizeof(p));
-        p.delay = 0x10; p.smoothing = 0; p.loopDelay = 0; p.blinkSpeed = 0;
+        p.animation.ticksPerFrame = 0x10;
         for (int i = 0; i < 32; i++) {
             p.redPattern[i]   = (u8)a;
             p.greenPattern[i] = (u8)g;

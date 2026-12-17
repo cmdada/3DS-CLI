@@ -281,10 +281,17 @@ jobs:
       # The baked-in one is the OpenSSL build, and the two packages share every
       # path without either declaring a conflict, so installing over it dies on
       # file conflicts instead of replacing it. Remove it first - along with cpr
-      # and curlpp, which depend on it and which nothing here links.
+      # and curlpp, which depend on it and which nothing here links - but only
+      # whichever the image actually has: `vdpm remove` fails outright on a
+      # missing name, and later images dropped cpr. `vdpm list curl` also
+      # answers for curl-mbedtls through its provides, hence the exact match.
       - name: Install portlibs
         run: |
-          vdpm remove --noconfirm cpr curlpp curl
+          for p in cpr curlpp curl; do
+            if vdpm list "$p" 2>/dev/null | grep -q "^$p "; then
+              vdpm remove --noconfirm "$p"
+            fi
+          done
           vdpm install --noconfirm curl-mbedtls zlib
 
       - name: Build VPK
@@ -307,7 +314,7 @@ jobs:
     # PSL1GHT that ships in it predates the four-argument rsxInit that
     # source/platform/ps3/plat.c calls, and carries the old Python packaging
     # scripts rather than the fself/sfo/pkg that ppu_rules now invokes. Both
-    # are fixed by building PSL1GHT master below, rather than by pinning the
+    # are fixed by building a current PSL1GHT below, rather than by pinning the
     # source to a five-year-old API.
     #
     # Deliberately no apt-get anywhere in this job: the image is Debian buster,
@@ -331,20 +338,26 @@ jobs:
       # The rules files have to be copied in before the build: PSL1GHT's own
       # makefiles include $(PSL1GHT)/ppu_rules, so it cannot bootstrap into an
       # empty prefix.
-      - name: Build PSL1GHT from master
+      #
+      # Pinned: master from 2026-12-12 (#182, PRX support) fails to assemble
+      # ppu/crt/lv2-prx-crt.S with this image's binutils.
+      - name: Build PSL1GHT
         env:
           PS3DEV: /usr/local/ps3dev
           PSL1GHT: /opt/psl1ght
+          PSL1GHT_REF: dd4e8c9be744e3273d665c393fa6d97a87402e2e
         run: |
           set -eux
-          git clone --depth 1 https://github.com/ps3dev/PSL1GHT.git /tmp/psl1ght
+          git init -q /tmp/psl1ght
+          git -C /tmp/psl1ght fetch -q --depth 1 https://github.com/ps3dev/PSL1GHT.git "$PSL1GHT_REF"
+          git -C /tmp/psl1ght checkout -q FETCH_HEAD
           mkdir -p "$PSL1GHT/bin"
           cd /tmp/psl1ght
           cp -f ppu_rules base_rules data_rules spu_rules "$PSL1GHT/"
           make -j"$(nproc)"
           make install
           # ppu_rules calls fself, sfo and pkg by those names; the image only
-          # has the older .py versions of them, so take master's.
+          # has the older .py versions of them, so take PSL1GHT's.
           cd tools && make -j"$(nproc)"
           find . -maxdepth 2 -type f -perm -u+x -exec cp -f {} "$PSL1GHT/bin/" \; || true
 

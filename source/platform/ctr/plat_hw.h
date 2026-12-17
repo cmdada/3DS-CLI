@@ -7,6 +7,17 @@
 #include <3ds.h>
 #include "plat_cfg.h"
 
+/* libctru 2.7.1 renamed the MCU types (same layout, same raw values); the
+   devkitarm:latest image CI builds in still ships the old names. */
+#if __has_include(<3ds/services/mcu_common.h>)
+#define HW_LED_TICKS(p) ((p).animation.ticksPerFrame)
+#else
+typedef powerLedState  MCU_PowerLedState;
+typedef InfoLedPattern MCU_InfoLedPattern;
+#define MCUHWC_GetVolumeSliderLevel MCUHWC_GetSoundSliderLevel
+#define HW_LED_TICKS(p) ((p).delay)
+#endif
+
 /*
  * 3DS hardware accessors backing the synthetic `hw` tree of the virtio-9p
  * device (see virtio_9p.h).
@@ -271,7 +282,7 @@ static int hw_wr_leds(const char *buf, int len) {
            interpolation off so it doesn't fade between identical entries. */
         MCU_InfoLedPattern p;
         memset(&p, 0, sizeof(p));
-        p.animation.ticksPerFrame = 0x10;
+        HW_LED_TICKS(p) = 0x10;
         for (int i = 0; i < 32; i++) {
             p.redPattern[i]   = (u8)a;
             p.greenPattern[i] = (u8)g;
